@@ -17,6 +17,7 @@ import tempfile
 import unittest
 import unittest.mock
 
+from jinja2.sandbox import SandboxedEnvironment
 from parameterized import parameterized
 
 from o2a.converter.exceptions import ParseException
@@ -81,6 +82,41 @@ key5=test
             "key5": "test",
         }
         self.assertEqual(expected, el_utils.extract_evaluate_properties(prop_file.name, props=props))
+
+    @parameterized.expand(
+        [
+            ("{{ 7 * 7 }}", "{{ 7 * 7 }}"),
+            ("a {{ 7 * 7 }} b", "a {{ 7 * 7 }} b"),
+            ("{% if true %}yes{% endif %}", "{% if true %}yes{% endif %}"),
+            ("a{#hidden#}b", "a{#hidden#}b"),
+            ("a {{ b", "a {{ b"),
+            ("{{ test.__class__ }}", "{{ test.__class__ }}"),
+            ("{{ test }}", "{{ test }}"),
+            ("x {{ 7 * 7 }} ${test}", "x {{ 7 * 7 }} answer"),
+            ('{"a": {"b": 1}}', '{"a": {"b": 1}}'),
+        ]
+    )
+    def test_parse_els_file_jinja_syntax_is_not_evaluated(self, value, expected):
+        # Only EL expressions are evaluated. Jinja syntax found in a property value is plain text.
+        prop_file = tempfile.NamedTemporaryFile("w", delete=False)
+        prop_file.write(f"key={value}\n")
+        prop_file.close()
+
+        props = PropertySet(config={}, job_properties={"test": "answer"}, action_node_properties={})
+        self.assertEqual({"key": expected}, el_utils.extract_evaluate_properties(prop_file.name, props=props))
+
+    @parameterized.expand([("${test.__class__}",), ("x ${test.__class__.__name__}",)])
+    def test_parse_els_file_unsafe_expression(self, value):
+        prop_file = tempfile.NamedTemporaryFile("w", delete=False)
+        prop_file.write(f"key={value}\n")
+        prop_file.close()
+
+        props = PropertySet(config={}, job_properties={"test": "answer"}, action_node_properties={})
+        with self.assertRaisesRegex(ParseException, "The value of the property 'key' uses an expression"):
+            el_utils.extract_evaluate_properties(prop_file.name, props=props)
+
+    def test_properties_are_rendered_in_sandbox(self):
+        self.assertIsInstance(el_utils.PROPERTIES_ENV, SandboxedEnvironment)
 
     @parameterized.expand(
         [

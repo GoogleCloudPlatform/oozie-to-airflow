@@ -21,12 +21,17 @@ from copy import deepcopy
 from typing import List, Optional, Tuple, Union, Dict
 from urllib.parse import urlparse
 
-from jinja2 import StrictUndefined, Environment
-from jinja2.exceptions import UndefinedError
+from jinja2 import StrictUndefined
+from jinja2.exceptions import SecurityError, UndefinedError
+from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from o2a.converter.exceptions import ParseException
 from o2a.o2a_libs.src.o2a_lib import el_parser
 from o2a.o2a_libs.src.o2a_lib.property_utils import PropertySet
+
+# The property files belong to the converted workflow, so they are untrusted input. Their values are
+# rendered in a sandbox, which denies access to the internals of Python objects.
+PROPERTIES_ENV = ImmutableSandboxedEnvironment(undefined=StrictUndefined)
 
 
 def strip_el(el_function: str) -> str:
@@ -79,17 +84,23 @@ def _evaluate_properties_line(line: str, known_values: dict, props: PropertySet)
     """
     Evaluates single line from properties file using already known values from the file and
     values from passed property set.
+
+    Only the EL expressions of the value are evaluated. The remaining text is kept as it is, even if
+    it looks like a Jinja template.
     """
     key, value = line.split("=", 1)
-    translation = el_parser.translate(value)
+    translation = el_parser.translate(value, escape_literal_braces=True)
 
     tmp = deepcopy(known_values)
     tmp.update(props.merged)
-    env = Environment(undefined=StrictUndefined)
     try:
-        translation = env.from_string(translation).render(**tmp)
+        translation = PROPERTIES_ENV.from_string(translation).render(**tmp)
     except UndefinedError:
         translation = value
+    except SecurityError as ex:
+        raise ParseException(
+            f"The value of the property '{key.strip()}' uses an expression that is not allowed: {ex}"
+        ) from ex
 
     return key.strip(), translation.strip()
 

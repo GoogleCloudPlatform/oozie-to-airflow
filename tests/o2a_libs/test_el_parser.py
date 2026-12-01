@@ -179,6 +179,37 @@ class TestElParser(unittest.TestCase):
 
     @parameterized.expand(
         [
+            ("{{ 7 * 7 }}", "{% print '{' %}{% print '{' %} 7 * 7 }}", "{{ 7 * 7 }}", {}),
+            (
+                "{% if true %}yes{% endif %}",
+                "{% print '{' %}% if true %}yes{% print '{' %}% endif %}",
+                "{% if true %}yes{% endif %}",
+                {},
+            ),
+            ("a{#hidden#}b", "a{% print '{' %}#hidden#}b", "a{#hidden#}b", {}),
+            (
+                "x {{ 7 * 7 }} ${value}",
+                "x {% print '{' %}{% print '{' %} 7 * 7 }} {{value}}",
+                "x {{ 7 * 7 }} aaa",
+                dict(value="aaa"),
+            ),
+            ("ssh ${value}", "ssh {{value}}", "ssh aaa", dict(value="aaa")),
+            ("${'{{'}", "{{'{{'}}", "{{", {}),
+        ]
+    )
+    def test_rendering_escaped_literal_braces(self, input_sentence, translation, output_sentence, kwargs):
+        translated = translate(input_sentence, escape_literal_braces=True)
+
+        self.assertEqual(translation, translated)
+        render = Template(translated).render(**kwargs)
+
+        self.assertEqual(output_sentence, render)
+
+    def test_literal_braces_are_not_escaped_by_default(self):
+        self.assertEqual("{{ value }} {{value}}", translate("{{ value }} ${value}"))
+
+    @parameterized.expand(
+        [
             (
                 "{{functions.wf.last_error_node()}}",
                 "${wf:lastErrorNode()}",
