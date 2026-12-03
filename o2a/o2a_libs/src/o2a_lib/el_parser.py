@@ -30,6 +30,12 @@ from .functions import evaluate_function
 
 EL_CONSTANTS = {"KB": "1024", "MB": "1024 ** 2", "GB": "1024 ** 3", "TB": "1024 ** 4", "PB": "1024 ** 5"}
 
+# Jinja statement that renders a single "{". Every Jinja construct starts with "{", so replacing each
+# "{" of the non-EL text with this statement guarantees that the text is rendered back verbatim and
+# can never open a Jinja expression, block or comment. A statement is used rather than the more common
+# {{ '{' }} because translate() adjusts the whitespace around "{{".
+JINJA_LITERAL_BRACE = "{% print '{' %}"
+
 GRAMMAR = r"""
     start: (lvalue (start)?)* | (rvalue (start)?)* | literal_expression (rvalue (start)?)?
     lvalue: BEGIN lvalue_inner END
@@ -299,6 +305,18 @@ def _translate_el(tree: Union[Tree, Token], functions_module: str = "") -> str:
     return _translate_tail(tree, functions_module)
 
 
+def _escape_literal_braces(tree: Tree) -> None:
+    """
+    Replaces, in place, every "{" found in the non-EL (literal) parts of the parsed sentence
+    with a Jinja statement that renders "{".
+    """
+    for subtree in tree.iter_subtrees():
+        if subtree.data != "literal_expression":
+            continue
+        for token in subtree.scan_values(lambda value: isinstance(value, Token)):
+            token.value = token.value.replace("{", JINJA_LITERAL_BRACE)
+
+
 def _purify(sentence: str) -> str:
     sentence = sentence.strip()
     sentence = re.sub("[ ]+", " ", sentence)
@@ -311,7 +329,12 @@ def _purify(sentence: str) -> str:
     return sentence
 
 
-def translate(expression: str, functions_module: str = "functions", quote: bool = False) -> str:
+def translate(
+    expression: str,
+    functions_module: str = "functions",
+    quote: bool = False,
+    escape_literal_braces: bool = False,
+) -> str:
     """
     Translate Expression Language sentence to Jinja.
     During translation the following transformations are applied:
@@ -324,6 +347,10 @@ def translate(expression: str, functions_module: str = "functions", quote: bool 
     :type functions_module: str
     :param quote: if True then translated expression is quoted
     :type quote: bool
+    :param escape_literal_braces: if True then the text outside of the EL expressions is escaped, so
+        that rendering the translation returns that text unchanged even if it contains Jinja syntax.
+        Use it whenever the translation of untrusted input is rendered by the converter itself.
+    :type escape_literal_braces: bool
     :return: translated expression
     :rtype: str
     """
@@ -331,6 +358,8 @@ def translate(expression: str, functions_module: str = "functions", quote: bool 
         functions_module = functions_module + "."
 
     ast_tree = _parser(expression)
+    if escape_literal_braces:
+        _escape_literal_braces(ast_tree)
     translation = _translate_el(ast_tree, functions_module)
     translation = _purify(translation)
 
